@@ -299,6 +299,27 @@ DASHER_API void dasher_destroy(dasher_ctx* ctx) {
             ctx->callbacks.logCb(3, "dasher_destroy: training flush failed: unknown exception",
                                  ctx->callbacks.logCbUserData);
     }
+    // Leave game mode while the interface is still whole (#125). The game
+    // module is a member of CDasherInterfaceBase, so left alone it would be
+    // destroyed after the derived interface, and ~CGameModule calls back into
+    // it (ClearAllContext -> ctrlDelete, pure virtual by then). Leaving game
+    // mode clears the edit buffer, which a live frontend hears about through
+    // the output callback; this one is tearing down, so detach the output and
+    // message callbacks first.
+    try {
+        if (ctx->intf && ctx->intf->GetGameModule()) {
+            ctx->callbacks.outputCb = nullptr;
+            ctx->callbacks.messageCb = nullptr;
+            ctx->intf->LeaveGameMode();
+        }
+    } catch (const std::exception& e) {
+        if (ctx->callbacks.logCb && 3 /*ERROR*/ >= ctx->callbacks.logCbMinLevel)
+            ctx->callbacks.logCb(3, e.what(), ctx->callbacks.logCbUserData);
+    } catch (...) {
+        if (ctx->callbacks.logCb && 3 /*ERROR*/ >= ctx->callbacks.logCbMinLevel)
+            ctx->callbacks.logCb(3, "dasher_destroy: leaving game mode failed: unknown exception",
+                                 ctx->callbacks.logCbUserData);
+    }
     // The store can outlive this point (unique_ptr member); make sure it
     // never dereferences the interface being deleted below (#118).
     if (ctx->settings) ctx->settings->SetMessageDisplay(nullptr);

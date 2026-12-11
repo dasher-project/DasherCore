@@ -134,6 +134,56 @@ TEST(lifecycle_game_mode_repeated) {
     dasher_destroy(ctx);
 }
 
+TEST(lifecycle_destroy_in_game_mode) {
+    dasher_ctx* ctx = create_isolated_context();
+    ASSERT(ctx != nullptr);
+    dasher_set_screen_size(ctx, 800, 600);
+
+    ASSERT_EQ(dasher_enter_game_mode(ctx), 0);
+    ASSERT_EQ(dasher_game_mode_active(ctx), 1);
+
+    // A frontend that quits without leaving game mode first. This used to
+    // abort with "pure virtual method called" (#125).
+    dasher_destroy(ctx);
+}
+
+TEST(lifecycle_destroy_in_game_mode_does_not_call_frontend) {
+    // Leaving game mode clears the edit buffer, and a live frontend is told
+    // through the output callback. A frontend inside dasher_destroy is
+    // tearing down: neither that callback nor the message callback may fire.
+    struct Calls {
+        bool destroying = false;
+        int count = 0;
+    } calls;
+
+    dasher_ctx* ctx = create_isolated_context();
+    ASSERT(ctx != nullptr);
+    dasher_set_screen_size(ctx, 800, 600);
+    dasher_set_output_callback(
+        ctx,
+        [](int, const char*, void* user_data) {
+            auto* seen = static_cast<Calls*>(user_data);
+            if (seen->destroying) seen->count++;
+        },
+        &calls);
+    dasher_set_message_callback(
+        ctx,
+        [](int, const char*, void* user_data) {
+            auto* seen = static_cast<Calls*>(user_data);
+            if (seen->destroying) seen->count++;
+        },
+        &calls);
+
+    ASSERT_EQ(dasher_enter_game_mode(ctx), 0);
+    // Text on both sides of the caret: clearing it takes two deletions.
+    ASSERT_EQ(dasher_seed_buffer(ctx, "hello", 2), 0);
+    ASSERT_EQ(dasher_game_mode_active(ctx), 1);
+
+    calls.destroying = true;
+    dasher_destroy(ctx);
+    ASSERT_EQ(calls.count, 0);
+}
+
 TEST(lifecycle_speed_changes_mid_session) {
     dasher_ctx* ctx = create_isolated_context();
     ASSERT(ctx != nullptr);
